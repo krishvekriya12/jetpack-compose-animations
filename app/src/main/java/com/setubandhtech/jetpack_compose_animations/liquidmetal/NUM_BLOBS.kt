@@ -43,6 +43,8 @@ import kotlin.random.Random
 private const val SIM_SCALE = 5
 private const val DECAY_RATE = 0.0018f
 private const val MAX_DROP_RADIUS_CELLS = 4
+private const val DROP_STRENGTH = 2.5f
+private const val MAX_INK_PER_CELL = 3f
 private const val DRAG_DROP_INTERVAL_MS = 22L
 private const val MIN_DRAG_DISTANCE_PX = 2f
 
@@ -105,6 +107,7 @@ private class InkGrid(val cols: Int, val rows: Int) {
     fun idx(x: Int, y: Int) = y * cols + x
 
     fun deposit(cx: Int, cy: Int, radiusCells: Int, color: InkColor, strength: Float) {
+        val pigment = color.r + color.g + color.b
         val minX = max(0, cx - radiusCells)
         val maxX = min(cols - 1, cx + radiusCells)
         val minY = max(0, cy - radiusCells)
@@ -119,9 +122,11 @@ private class InkGrid(val cols: Int, val rows: Int) {
                 val t = (1f - d2 / r2).coerceIn(0f, 1f)
                 val falloff = t.pow(1.6f) * (0.75f + Random.nextFloat() * 0.25f)
                 val i = idx(x, y)
-                r[i] = (r[i] + color.r * strength * falloff).coerceAtMost(1.4f)
-                g[i] = (g[i] + color.g * strength * falloff).coerceAtMost(1.4f)
-                b[i] = (b[i] + color.b * strength * falloff).coerceAtMost(1.4f)
+                val amount = min(strength * falloff, MAX_INK_PER_CELL - (r[i] + g[i] + b[i]))
+                if (amount <= 0f) continue
+                r[i] += color.r / pigment * amount
+                g[i] += color.g / pigment * amount
+                b[i] += color.b / pigment * amount
             }
         }
     }
@@ -136,7 +141,7 @@ private class InkGrid(val cols: Int, val rows: Int) {
 
                 if (sr > 0.001f || sg > 0.001f || sb > 0.001f) {
                     val conc = (sr + sg + sb) / 3f
-                    val baseFlow = 0.10f + conc.coerceIn(0f, 1f) * 0.10f
+                    val baseFlow = conc.coerceIn(0f, 1f) * 0.10f
 
                     val iRight = if (x < cols - 1) idx(x + 1, y) else -1
                     val iLeft = if (x > 0) idx(x - 1, y) else -1
@@ -145,25 +150,33 @@ private class InkGrid(val cols: Int, val rows: Int) {
 
                     if (iRight >= 0) {
                         val flow = baseFlow * fiberRight[i] * (0.85f + Random.nextFloat() * 0.3f)
-                        val dr = sr * flow; val dg = sg * flow; val db = sb * flow
+                        val dr = max(0f, sr - r[iRight]) * flow
+                        val dg = max(0f, sg - g[iRight]) * flow
+                        val db = max(0f, sb - b[iRight]) * flow
                         rNext[iRight] += dr; gNext[iRight] += dg; bNext[iRight] += db
                         sr -= dr * 0.22f; sg -= dg * 0.22f; sb -= db * 0.22f
                     }
                     if (iLeft >= 0) {
                         val flow = baseFlow * fiberLeft[i] * (0.85f + Random.nextFloat() * 0.3f)
-                        val dr = sr * flow; val dg = sg * flow; val db = sb * flow
+                        val dr = max(0f, sr - r[iLeft]) * flow
+                        val dg = max(0f, sg - g[iLeft]) * flow
+                        val db = max(0f, sb - b[iLeft]) * flow
                         rNext[iLeft] += dr; gNext[iLeft] += dg; bNext[iLeft] += db
                         sr -= dr * 0.22f; sg -= dg * 0.22f; sb -= db * 0.22f
                     }
                     if (iDown >= 0) {
                         val flow = baseFlow * fiberDown[i] * (0.85f + Random.nextFloat() * 0.3f)
-                        val dr = sr * flow; val dg = sg * flow; val db = sb * flow
+                        val dr = max(0f, sr - r[iDown]) * flow
+                        val dg = max(0f, sg - g[iDown]) * flow
+                        val db = max(0f, sb - b[iDown]) * flow
                         rNext[iDown] += dr; gNext[iDown] += dg; bNext[iDown] += db
                         sr -= dr * 0.22f; sg -= dg * 0.22f; sb -= db * 0.22f
                     }
                     if (iUp >= 0) {
                         val flow = baseFlow * fiberUp[i] * (0.85f + Random.nextFloat() * 0.3f)
-                        val dr = sr * flow; val dg = sg * flow; val db = sb * flow
+                        val dr = max(0f, sr - r[iUp]) * flow
+                        val dg = max(0f, sg - g[iUp]) * flow
+                        val db = max(0f, sb - b[iUp]) * flow
                         rNext[iUp] += dr; gNext[iUp] += dg; bNext[iUp] += db
                         sr -= dr * 0.22f; sg -= dg * 0.22f; sb -= db * 0.22f
                     }
@@ -188,9 +201,9 @@ private class InkGrid(val cols: Int, val rows: Int) {
         for (y in 0 until rows) {
             for (x in 0 until cols) {
                 val i = idx(x, y)
-                val cr = r[i].coerceIn(0f, 1.4f)
-                val cg = g[i].coerceIn(0f, 1.4f)
-                val cb = b[i].coerceIn(0f, 1.4f)
+                val cr = r[i]
+                val cg = g[i]
+                val cb = b[i]
                 val rawConc = (cr + cg + cb) / 3f
 
                 val coverage = rawConc.coerceIn(0f, 1f).pow(0.55f)
@@ -317,7 +330,7 @@ fun InkBleed() {
                                 floatArrayOf(
                                     c.position.x, c.position.y,
                                     currentDragColor.r, currentDragColor.g, currentDragColor.b,
-                                    0.55f
+                                    DROP_STRENGTH
                                 )
                             )
                             lastDragDropTime = now
